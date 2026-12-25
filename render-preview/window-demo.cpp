@@ -63,74 +63,8 @@ void ApplyStyle(Scheme scheme) {
 // ---- the window's own frame, drawn by the mod ----
 
 int Border() {
-    return g_settings.metrics.borderWidth + g_settings.metrics.paddedBorderWidth;
-}
-
-void PaintFrame(HWND window, HDC dc) {
-    RECT windowRect{};
-    GetWindowRect(window, &windowRect);
-    const int width = windowRect.right - windowRect.left;
-    const int height = windowRect.bottom - windowRect.top;
-
-    HDC memory = CreateCompatibleDC(dc);
-    HBITMAP bitmap = CreateCompatibleBitmap(dc, width, height);
-    HGDIOBJ old = SelectObject(memory, bitmap);
-
-    const int border = Border();
-    const int caption = g_settings.metrics.captionHeight;
-    Paint::DrawPart(memory, Paint::kFrameLeft, 1,
-                    RECT{0, border, border, height - border}, nullptr);
-    Paint::DrawPart(memory, Paint::kFrameRight, 1,
-                    RECT{width - border, border, width, height - border},
-                    nullptr);
-    Paint::DrawPart(memory, Paint::kFrameBottom, 1,
-                    RECT{0, height - border, width, height}, nullptr);
-    Paint::DrawPart(memory, Paint::kCaption, 1,
-                    RECT{border, border, width - border, border + caption},
-                    nullptr);
-
-    // Caption buttons, laid out the way the mod lays them out.
-    const int size = caption - 4;
-    const int top = border + 2;
-    int right = width - border - 2;
-    const RECT close{right - size, top, right, top + size};
-    Paint::DrawPart(memory, Paint::kCloseButton, 1, close, nullptr);
-    right -= size;
-    const RECT maxButton{right - size, top, right, top + size};
-    Paint::DrawPart(memory, Paint::kMaxButton, 1, maxButton, nullptr);
-    right -= size;
-    const RECT minButton{right - size, top, right, top + size};
-    Paint::DrawPart(memory, Paint::kMinButton, 1, minButton, nullptr);
-
-    // The title, in the palette's caption colour.
-    wchar_t title[128] = L"";
-    GetWindowTextW(window, title, ARRAYSIZE(title));
-    const Paint::FrameColors& colors = Paint::GetPalette().active;
-    RECT textRect{border + 4, border, right - size - 4, border + caption};
-    Text(memory, title, textRect, Paint::ToColorRef(colors.text),
-         g_titleFont, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-
-    BitBlt(dc, 0, 0, width, height, memory, 0, 0, SRCCOPY);
-    SelectObject(memory, old);
-    DeleteObject(bitmap);
-    DeleteDC(memory);
-}
-
-// The parts of the frame the mod doesn't paint: a 1px line and the client area.
-void PaintBackground(HWND window, HDC dc) {
-    RECT client{};
-    GetClientRect(window, &client);
-    POINT at{0, 0};
-    ClientToScreen(window, &at);
-    RECT windowRect{};
-    GetWindowRect(window, &windowRect);
-    const int border = Border();
-    RECT nonClient{windowRect.left - 2, windowRect.top - 2, windowRect.right,
-                   windowRect.bottom};
-    OffsetRect(&nonClient, 2, 2);
-    for (int i = 0; i < border; i++) {
-        FrameRect(dc, &nonClient, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
-    }
+    // A normal window's frame: whatever Windows uses.
+    return GetSystemMetrics(SM_CXSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
 }
 
 // ---- control painting ----
@@ -505,49 +439,11 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam,
             return 0;
         }
         case WM_NCPAINT:
-        case WM_NCACTIVATE: {
-            LRESULT result = DefWindowProc(window, message, wParam, lParam);
-            if (HDC dc = GetWindowDC(window)) {
-                PaintFrame(window, dc);
-                ReleaseDC(window, dc);
-            }
-            return result;
-        }
-        case WM_NCCALCSIZE: {
-            const LRESULT result = DefWindowProc(window, message, wParam, lParam);
-            if (wParam) {
-                auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam);
-                const int border = Border();
-                const int caption = g_settings.metrics.captionHeight;
-                params->rgrc[0].left += border;
-                params->rgrc[0].right -= border;
-                params->rgrc[0].bottom -= border;
-                params->rgrc[0].top += caption;
-            }
-            return result;
-        }
-        case WM_NCHITTEST: {
-            const LRESULT hit = DefWindowProc(window, message, wParam, lParam);
-            if (hit != HTCAPTION) {
-                return hit;
-            }
-            POINT at{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
-            ScreenToClient(window, &at);
-            RECT client{};
-            GetClientRect(window, &client);
-            const int border = Border();
-            const int caption = g_settings.metrics.captionHeight;
-            const int size = caption - 4;
-            const int top = border + 2;
-            const int right = client.right + 2 * border - border - 2;
-            if (at.y >= top && at.y < top + size) {
-                if (at.x >= right - size && at.x < right) return HTCLOSE;
-                if (at.x >= right - 2 * size && at.x < right - size) return HTMAXBUTTON;
-                if (at.x >= right - 3 * size && at.x < right - 2 * size)
-                    return HTMINBUTTON;
-            }
-            return HTCAPTION;
-        }
+        case WM_NCACTIVATE:
+            return DefWindowProc(window, message, wParam, lParam);
+        case WM_NCCALCSIZE:
+        case WM_NCHITTEST:
+            return DefWindowProc(window, message, wParam, lParam);
         case WM_SYSCOMMAND:
             if ((wParam & 0xFFF0) == SC_CLOSE) {
                 DestroyWindow(window);
@@ -565,7 +461,6 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam,
             if (id == kOk) {
                 SetWindowTextW(window, L"Windows XP/2000 Theme Recreation — OK");
                 InvalidateRect(window, nullptr, TRUE);
-                SendMessage(window, WM_NCPAINT, 1, 0);
             } else if (id == kCancel) {
                 DestroyWindow(window);
             } else if (id == kCheck || id == kRadio) {
@@ -589,10 +484,6 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam,
                      child = GetWindow(child, GW_HWNDNEXT)) {
                     InvalidateRect(child, nullptr, TRUE);
                 }
-                SendMessage(window, WM_NCPAINT, 1, 0);
-                SetWindowPos(window, nullptr, 0, 0, 0, 0,
-                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
-                                 SWP_NOACTIVATE | SWP_FRAMECHANGED);
             }
             return 0;
         }
@@ -612,10 +503,11 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam,
 // --shot: open the window off screen, print it (non-client, client and children)
 // to a bitmap and save it, which is how this gets checked without a display.
 static bool SaveWindow(HWND window, const wchar_t* fileName) {
-    RECT windowRect{};
-    GetWindowRect(window, &windowRect);
-    const int width = windowRect.right - windowRect.left;
-    const int height = windowRect.bottom - windowRect.top;
+    // Only the client area: the frame around it is the normal Windows one.
+    RECT clientRect{};
+    GetClientRect(window, &clientRect);
+    const int width = clientRect.right;
+    const int height = clientRect.bottom;
 
     HDC screen = GetDC(nullptr);
     BITMAPINFO info{};
@@ -630,18 +522,13 @@ static bool SaveWindow(HWND window, const wchar_t* fileName) {
     HBITMAP dib = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
     HGDIOBJ oldDib = SelectObject(dc, dib);
 
-    // 1. The frame, by the mod.
-    PaintFrame(window, dc);
-
-    // 2. The client area, one viewport shift for everything inside it.
-    const int border = Border();
-    const int caption = g_settings.metrics.captionHeight;
+    // 1. The client area itself.
     POINT oldOrigin{};
-    SetViewportOrgEx(dc, border, caption, &oldOrigin);
+    SetViewportOrgEx(dc, 0, 0, &oldOrigin);
     SendMessage(window, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc),
                 PRF_CLIENT | PRF_ERASEBKGND);
 
-    // 3. Every child, painted by the same functions the live window uses.
+    // 2. Every child, painted by the same functions the live window uses.
     for (HWND child = GetWindow(window, GW_CHILD); child;
          child = GetWindow(child, GW_HWNDNEXT)) {
         RECT rc{};
@@ -650,7 +537,8 @@ static bool SaveWindow(HWND window, const wchar_t* fileName) {
         const int width2 = rc.right - rc.left;
         const int height2 = rc.bottom - rc.top;
         POINT childOrigin{};
-        SetViewportOrgEx(dc, border + rc.left, caption + rc.top, &childOrigin);
+        // MapWindowPoints already gives client coordinates.
+        SetViewportOrgEx(dc, rc.left, rc.top, &childOrigin);
 
         switch (GetDlgCtrlID(child)) {
             case kGroup:
@@ -767,7 +655,6 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int show
                  SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     ShowWindow(window, show);
     UpdateWindow(window);
-    SendMessage(window, WM_NCPAINT, 1, 0);
 
     if (shot) {
         SaveWindow(window, L"controls-window.png");
