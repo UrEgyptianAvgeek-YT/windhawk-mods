@@ -349,6 +349,7 @@ bool RenderAll() {
 // Console build: writes the four PNGs and says where they went. --base64 also
 // prints each file as base64 on stdout, which is how a headless Wine guest hands
 // them back over a pipe.
+#ifndef RENDER_NO_MAIN
 int main(int argc, char** argv) {
     for (int i = 1; i < argc; i++) {
         if (std::strcmp(argv[i], "--base64") == 0) {
@@ -369,3 +370,4 @@ int main(int argc, char** argv) {
 #endif
     return ok ? 0 : 1;
 }
+#endif  // RENDER_NO_MAIN
