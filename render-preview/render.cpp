@@ -36,6 +36,7 @@ constexpr int kHeight = 340;
 using Kind = Controls::Kind;
 
 bool gBase64 = false;
+int g_state = 1;  // 1 = active caption, 5 = inactive
 
 // The PNGs go next to the program, wherever it was started from.
 std::wstring OutputDir() {
@@ -129,7 +130,7 @@ void DrawStyle(HDC dc, Scheme scheme) {
     Part(dc, Paint::kFrameLeft, 1, left);
     Part(dc, Paint::kFrameRight, 1, right);
     Part(dc, Paint::kFrameBottom, 1, bottom);
-    Part(dc, Paint::kCaption, 1, caption);
+    Part(dc, Paint::kCaption, g_state, caption);
 
     // Caption buttons: square, as the mod's GetThemePartSize hook makes them.
     const int size = captionHeight - 4;
@@ -138,9 +139,9 @@ void DrawStyle(HDC dc, Scheme scheme) {
     const RECT close{x0 - size, top, x0, top + size};
     const RECT maximize{close.left - size, top, close.left, top + size};
     const RECT minimize{maximize.left - size, top, maximize.left, top + size};
-    Part(dc, Paint::kCloseButton, 1, close);
-    Part(dc, Paint::kMaxButton, 2, maximize);   // Hovered, to show the state.
-    Part(dc, Paint::kMinButton, 1, minimize);
+    Part(dc, Paint::kCloseButton, g_state == 1 ? 1 : 5, close);
+    Part(dc, Paint::kMaxButton, g_state == 1 ? 2 : 6, maximize);
+    Part(dc, Paint::kMinButton, g_state == 1 ? 1 : 5, minimize);
 
     // Title, in Trebuchet MS bold 10 pt as the XP metrics preset asks.
     const Paint::Palette& palette = Paint::GetPalette();
@@ -334,6 +335,55 @@ bool RenderStyle(const wchar_t* fileName, Scheme scheme) {
     return ok;
 }
 
+// Repainting one caption button alone (a hover) must leave the title text and
+// its neighbours alone. Counts the title's bright pixels before and after.
+int CountTitlePixels(const uint8_t* bits, int width, int height) {
+    int count = 0;
+    for (int y = 4; y < height / 12; y++) {
+        for (int x = 0; x < width / 2; x++) {
+            const uint8_t* p = bits + (static_cast<size_t>(y) * width + x) * 4;
+            const int r = p[2], g = p[1], b = p[0];
+            if (r > 200 && g > 200 && b > 200) {
+                count++;
+            }
+        }
+    }
+    return count;
+}
+
+bool CheckClassicRepaint() {
+    g_state = 1;
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = kWidth;
+    info.bmiHeader.biHeight = -kHeight;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    HDC dc = CreateCompatibleDC(nullptr);
+    HBITMAP bmp = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    HGDIOBJ old = SelectObject(dc, bmp);
+    DrawStyle(dc, Scheme::kClassic);
+    GdiFlush();
+    const int before = CountTitlePixels(static_cast<const uint8_t*>(bits), kWidth, kHeight);
+
+    const int border = g_settings.metrics.borderWidth + g_settings.metrics.paddedBorderWidth;
+    const int captionHeight = g_settings.metrics.captionHeight;
+    const int size = captionHeight - 4;
+    const int top = border + 2;
+    const int x0 = kWidth - border - 2;
+    // Hover the close button, exactly what Windows asks for when the pointer moves.
+    Part(dc, Paint::kCloseButton, 2, RECT{x0 - size, top, x0, top + size});
+    GdiFlush();
+    const int after = CountTitlePixels(static_cast<const uint8_t*>(bits), kWidth, kHeight);
+    std::printf("classic title pixels: before=%d after=%d\n", before, after);
+    SelectObject(dc, old);
+    DeleteObject(bmp);
+    DeleteDC(dc);
+    return after >= before - 2;
+}
+
 bool RenderAll() {
     SetProcessDPIAware();
     bool ok = true;
@@ -341,6 +391,10 @@ bool RenderAll() {
     ok &= RenderStyle(L"luna10-olive.png", Scheme::kOlive);
     ok &= RenderStyle(L"luna10-silver.png", Scheme::kSilver);
     ok &= RenderStyle(L"classic.png", Scheme::kClassic);
+    g_state = 5;  // The same window, not focused.
+    ok &= RenderStyle(L"classic-inactive.png", Scheme::kClassic);
+    g_state = 1;
+    ok &= CheckClassicRepaint();
     return ok;
 }
 
